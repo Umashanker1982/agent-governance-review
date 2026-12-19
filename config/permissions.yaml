@@ -1,0 +1,38 @@
+# SupportPilot least-privilege permission model (supporting configuration for the design review).
+# Each principal gets a short-lived credential from the secrets manager, scoped to exactly these tools.
+principals:
+  orchestrator:
+    model: claude-sonnet-5-5
+    tools: [crm.lookup_customer, orders.get_order, kb.search, comms.send_reply]
+    access: read-only (plus send_reply on the current ticket only)
+  research_subagent:
+    model: claude-haiku-5-5
+    tools: [crm.lookup_customer, orders.get_order, kb.search]
+    access: read-only
+  refund_subagent:
+    model: claude-sonnet-5-5
+    tools: [payments.issue_refund]
+    access: create-refund only (Stripe restricted key, max $500 per refund)
+    requires: human_approval
+approval_gate:
+  channel: "#support-approvals"
+  rules:
+    - action: payments.issue_refund
+      when: amount_usd > 50
+    - action: any
+      when: tag in [account_deletion, discount_override, policy_exception]
+  timeout_minutes: 60          # no decision -> escalation queue
+escalation:
+  triggers: [self_reported_confidence < 0.6, tool_failures >= 2, customer_frustration_signal]
+budgets:
+  max_tokens_per_ticket: 50000
+  max_tool_calls_per_ticket: 15
+  monthly_budget_usd: 600
+  alert_at_percent: 80
+session:
+  store: redis
+  key: ticket_id
+  idle_timeout_minutes: 30     # summarize, archive to Postgres, evict
+audit:
+  store: postgres (append-only)
+  fields: [ticket_id, principal, tool, arguments_redacted, result_hash, approver, timestamp]
